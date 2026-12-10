@@ -242,19 +242,32 @@
         <html:option value="wsl">WSL (Linux)</html:option>
         <html:option value="windows">Windows</html:option>
       </html:select>
+      <html:label for="zotagent-dsh-path-windows">DeepSeek Harness · Windows 路径</html:label>
+      <html:input id="zotagent-dsh-path-windows" data-pref="dshPathWindows" placeholder="留空自动检测 dsh" />
+      <html:label for="zotagent-dsh-path-wsl">DeepSeek Harness · WSL 路径</html:label>
+      <html:input id="zotagent-dsh-path-wsl" data-pref="dshPathWSL" placeholder="留空自动检测 dsh" />
+      <html:label for="zotagent-dsh-platform">DeepSeek Harness 运行环境</html:label>
+      <html:select id="zotagent-dsh-platform" data-pref="dshPlatform">
+        <html:option value="auto">自动（优先后端所在系统）</html:option>
+        <html:option value="wsl">WSL (Linux)</html:option>
+        <html:option value="windows">Windows</html:option>
+      </html:select>
       <html:label for="zotagent-default-agent">默认 Agent</html:label>
       <html:select id="zotagent-default-agent" data-pref="defaultAgent">
         <html:option value="opencode">OpenCode</html:option>
         <html:option value="codex">Codex</html:option>
         <html:option value="claude-code">Claude Code</html:option>
+        <html:option value="dsh">DeepSeek Harness</html:option>
       </html:select>
     </html:div>
     <html:p style="margin:4px 0 0;font-size:11px;color:#666;">Windows 与 WSL 路径分别保存，切换运行环境不会清空另一边；留空时连接后自动检测并回填。“自动”优先使用后端所在系统，未安装时改用另一系统；各 Agent 可分别选择系统并同时使用。WSL 使用上方指定的发行版。OpenCode 未指定模型时读取同一环境的最近使用记录；无记录或模型已下架时提示重新选择，不回退到旧默认模型。</html:p>
-    <hbox style="margin-top:8px;gap:6px;">
+    <!-- Wrap onto a second line instead of overflowing narrow settings panes. -->
+    <html:div class="zotagent-test-buttons" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-width:100%;">
       <button id="zotagent-test-opencode" label="检测 OpenCode" />
       <button id="zotagent-test-codex" label="检测 Codex" />
       <button id="zotagent-test-claude" label="检测 Claude Code" />
-    </hbox>
+      <button id="zotagent-test-dsh" label="检测 DSH" tooltiptext="检测 DeepSeek Harness" />
+    </html:div>
     <html:pre id="zotagent-agent-result" style="min-height:60px;margin-top:8px;white-space:pre-wrap;font-size:11px;background:#f5f5f5;padding:6px;border-radius:4px;"></html:pre>
   </groupbox>
 

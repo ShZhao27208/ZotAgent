@@ -23,3 +23,7 @@ pref("extensions.zotagent.autoInsertAtCursor", false);
 pref("extensions.zotagent.shortcut", "Ctrl+Shift+Y");
 
 pref("extensions.zotagent.runtimeHost", "auto");
+
+pref("extensions.zotagent.dshPathWindows", "");
+pref("extensions.zotagent.dshPathWSL", "");
+pref("extensions.zotagent.dshPlatform", "auto");

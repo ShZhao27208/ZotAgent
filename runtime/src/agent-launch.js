@@ -1,3 +1,4 @@
+import { desktopInventoryScript } from "./desktop-discovery.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -6,8 +7,8 @@ import { resolveClaudePath, resolveFromPath } from "./config.js";
 import { shellInvocation } from "./shell.js";
 
 const execFileAsync = promisify(execFile);
-const names = { opencode: "opencode", codex: "codex", "claude-code": "claude" };
-const packages = { opencode: "opencode-ai", codex: "@openai/codex", "claude-code": "@anthropic-ai/claude-code" };
+const names = { dsh: "dsh", opencode: "opencode", codex: "codex", "claude-code": "claude" };
+const packages = { dsh: "@deepseek-ai/dsh", opencode: "opencode-ai", codex: "@openai/codex", "claude-code": "@anthropic-ai/claude-code" };
 const quote = value => "'" + String(value).replaceAll("'", "'\\''") + "'";
 const quotePowerShell = value => "'" + String(value).replaceAll("'", "''") + "'";
 export const nativePlatform = process.platform === "win32" ? "windows" : "wsl";
@@ -85,7 +86,7 @@ export function createAgentLauncher(config) {
     return discovered.get(key);
   };
 
-  function locateNative(agent, configured) {
+  async function locateNative(agent, configured) {
     if (configured) {
       if (!pathMatchesPlatform(configured, nativePlatform) || !existsSync(configured) || !statSync(configured).isFile()) {
         throw new Error(`手动配置的 ${names[agent]} 路径无效：${configured}；请修正路径或清空后重新检测`);
@@ -93,6 +94,11 @@ export function createAgentLauncher(config) {
       return { platform: nativePlatform, executable: configured, defaultCwd: config.defaultCwd };
     }
     const executable = agent === "claude-code" ? resolveClaudePath() : resolveFromPath(names[agent]);
+    if (nativePlatform === "windows" && !path.isAbsolute(executable)) {
+      const inventory = await windowsInventory();
+      const bundled = inventory.desktopPaths[names[agent]];
+      if (bundled) return { platform: "windows", executable: bundled, defaultCwd: config.defaultCwd, source: "desktop" };
+    }
     // WSL PATH also lists Windows npm directories; those shims belong to the Windows system.
     if (!path.isAbsolute(executable) || nativePlatform === "wsl" && /^\/mnt\/[a-z]\//i.test(executable)) throw new Error(`${nativePlatform === "windows" ? "Windows" : "WSL"} 中未找到 ${names[agent]}，请检查安装或填写其绝对路径`);
     return { platform: nativePlatform, executable, defaultCwd: config.defaultCwd };
@@ -133,17 +139,19 @@ export function createAgentLauncher(config) {
         "$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='SilentlyContinue'",
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8",
         "'__HOME__' + $env:USERPROFILE",
-        "foreach ($n in 'node','opencode','codex','claude') {",
+        "foreach ($n in 'node','opencode','codex','claude','dsh') {",
         "  $p = Get-Command -Name $n -CommandType Application | Where-Object { $_.Source -match '\\.(exe|cmd|bat)$' } | Select-Object -First 1 -ExpandProperty Source",
         "  if (-not $p) { $p = @(\"$env:APPDATA\\npm\\$n.cmd\", \"$env:USERPROFILE\\.local\\bin\\$n.exe\", \"$env:USERPROFILE\\.opencode\\bin\\$n.exe\") | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1 }",
         "  '__' + $n + '__' + $p",
         "}",
+        desktopInventoryScript(),
       ].join("\n");
-      const { stdout } = await execFileAsync(POWERSHELL, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { cwd: "/mnt/c", timeout: 15000, maxBuffer: 1024 * 1024 });
+      const { stdout } = await execFileAsync(POWERSHELL, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { cwd: process.platform === "win32" ? process.env.USERPROFILE : "/mnt/c", timeout: 25000, maxBuffer: 1024 * 1024 });
       const value = key => stdout.match(new RegExp(`__${key}__([^\\r\\n]*)`))?.[1]?.trim() || "";
       const home = value("HOME");
       if (!pathMatchesPlatform(home, "windows")) throw new Error("无法读取 Windows 用户目录");
-      return { home, paths: Object.fromEntries(["node", "opencode", "codex", "claude"].map(name => [name, value(name)])) };
+      return { home, paths: Object.fromEntries(["node", "opencode", "codex", "claude", "dsh"].map(name => [name, value(name)])),
+        desktopPaths: Object.fromEntries(["opencode", "codex", "claude", "dsh"].map(name => [name, value("DESKTOP_" + name)])) };
     });
   }
 
@@ -155,7 +163,7 @@ export function createAgentLauncher(config) {
     let inventory;
     try { inventory = await windowsInventory(); }
     catch (error) { throw new Error(`Windows 检测 ${names[agent]} 失败：${error.message}`); }
-    const executable = configured || inventory.paths[names[agent]];
+    const executable = configured || inventory.paths[names[agent]] || inventory.desktopPaths[names[agent]];
     if (!executable) throw new Error(`Windows 中未找到 ${names[agent]}，请检查安装或填写其 Windows 绝对路径`);
     return { platform: "windows", executable, defaultCwd: inventory.home, node: inventory.paths.node || null };
   }

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const AGENTS = { opencode: "OpenCode", codex: "Codex", "claude-code": "Claude Code" };
+  const AGENTS = { dsh: "DeepSeek Harness", opencode: "OpenCode", codex: "Codex", "claude-code": "Claude Code" };
   const choices = {
     archiveSort: ["排序", "asked", [["asked", "按提问时间"], ["ended", "按结束时间"]]],
     archiveNamePreset: ["命名预设", "chinese", [
@@ -109,7 +109,7 @@
   function renderRecord(record, imageKeys, markdown) {
     const meta = encodeURIComponent(JSON.stringify({ id: record.id, asked: record.submittedAt, ended: record.endedAt }));
     const date = value => new Date(value).toLocaleString("zh-CN", { hour12: false }) + " " + new Date(value).toString().match(/GMT[+-]\d+/)?.[0];
-    const color = { codex: "#245fa5", "claude-code": "#8755a4", opencode: "#256d3f" }[record.agent] || "#245fa5";
+    const color = { dsh: "#5264d8", codex: "#245fa5", "claude-code": "#8755a4", opencode: "#256d3f" }[record.agent] || "#245fa5";
     const badge = text => `<strong><span style="color: ${color}; background-color: #edf2f7">${escape(text)}</span></strong>`;
     const metadata = text => `<span style="color: #52677b">${escape(text)}</span>`;
     // Zotero notes keep <hr> but drop its styles: a doubled rule marks record

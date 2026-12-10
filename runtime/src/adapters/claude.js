@@ -5,8 +5,8 @@ import { AgentAdapter } from "./base.js";
 export class ClaudeAdapter extends AgentAdapter {
   buildInvocation(request) {
     const images = [];
-    if (request.image) {
-      const match = request.image.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\r\n]+)$/);
+    for (const dataURL of request.images || []) {
+      const match = dataURL.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=\r\n]+)$/);
       if (!match) throw new Error("Unsupported image data; expected PNG, JPEG, GIF or WebP");
       images.push({ type: "image", source: { type: "base64", media_type: match[1], data: match[2] } });
     }

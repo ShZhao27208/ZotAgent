@@ -94,12 +94,14 @@ export function loadConfig() {
       windows: {},
       wsl: {},
       [nativeHost]: {
+        dsh: process.env.ZOTAGENT_DSH || "",
         opencode: process.env.ZOTAGENT_OPENCODE || "",
         codex: process.env.ZOTAGENT_CODEX || "",
         "claude-code": process.env.ZOTAGENT_CLAUDE || "",
       },
     },
     platforms: {
+      dsh: process.env.ZOTAGENT_DSH_PLATFORM || "auto",
       opencode: process.env.ZOTAGENT_OPENCODE_PLATFORM || "auto",
       codex: process.env.ZOTAGENT_CODEX_PLATFORM || "auto",
       "claude-code": process.env.ZOTAGENT_CLAUDE_PLATFORM || "auto",

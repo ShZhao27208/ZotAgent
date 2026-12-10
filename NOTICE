@@ -1,0 +1,40 @@
+ZotAgent
+Copyright (C) 2026 Shuo Zhao
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See LICENSE.
+
+Versions up to and including 0.7.2 were released under the Apache License 2.0;
+those releases remain available under that license.
+
+Third-party components
+----------------------
+
+zotero-figure
+  https://github.com/MuiseDestiny/zotero-figure
+  AGPL-3.0-or-later. The figure, table and formula matching rules, PDF
+  coordinate mapping, detector post-processing and region rendering
+  parameters in runtime/src/figures/ are ported from this project.
+
+MuPDF WASM (mupdf 1.28.0)
+  Copyright (C) 2004-2026 Artifex Software, Inc.
+  AGPL-3.0-or-later. Bundled in the Runtime under node_modules/mupdf.
+
+DocLayout-YOLO DocStructBench model (ONNX, Q8, output-pruned)
+  runtime/models/doclayout-yolo-docstructbench-q8-6c25a56c.onnx
+  SHA-256 6c25a56caf796a074e26def15eea9018686836155fd9e15e5e0950e9c08a4cac
+  Upstream: https://github.com/opendatalab/DocLayout-YOLO (AGPL-3.0),
+  ONNX export: https://huggingface.co/darknoah99/DocLayout-YOLO-DocStructBench-onnx,
+  pruned to the output0 tensor as distributed by zotero-figure.
+
+ONNX Runtime Web (onnxruntime-web, onnxruntime-common 1.22.0)
+  Copyright (c) Microsoft Corporation. MIT License.
+
+node-pty
+  Copyright (c) 2012-2015, Christopher Jeffrey. MIT License.
+
+xterm.js (@xterm/xterm)
+  Copyright (c) 2017-2019, The xterm.js authors; (c) 2014-2016, SourceLair
+  Private Company; (c) 2012-2013, Christopher Jeffrey. MIT License.

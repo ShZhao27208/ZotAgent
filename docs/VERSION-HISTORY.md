@@ -2,9 +2,9 @@
 
 > 本文件记录本地可见的 Git 历史（含推送前待发布提交），不代表 GitHub 每次 push 的事件日志。推送前 hook 自动更新本地历史；实际推送成功后在文末独立记录，可随下一批修改提交。
 
-- 历史截至：2026-10-29T22:13:26+08:00
+- 历史截至：2026-10-29T22:26:55+08:00
 - 项目：`ShZhao27208/ZotAgent`
-- 可见提交：72 个（按 Git 提交时间升序）
+- 可见提交：73 个（按 Git 提交时间升序）
 - 时间：ISO 8601，带时区
 
 ## 远端分支与标签
@@ -141,6 +141,7 @@
 | 70 | 2026-10-23T13:00:24+08:00 | `0.7.0` | `ec0e703` | feat: run Windows and WSL agents side by side and use ruled archive records |
 | 71 | 2026-10-23T13:00:24+08:00 | `0.7.0` | `b16f52f` | test: cover per-system agent paths, cmd escaping and ruled archive records |
 | 72 | 2026-10-29T22:13:26+08:00 | `0.7.2` | `d84075a` | chore: release v0.7.2 with answer actions and Apache 2.0 |
+| 73 | 2026-10-29T22:26:55+08:00 | `0.7.2` | `1f71898` | feat: enable Zotero automatic updates and publish project docs |
 
 ## 维护规则
 
@@ -289,3 +290,12 @@
 - 验证：190 项测试，189 通过，1 项 Windows 专用测试跳过；构建、安装包一致性、许可证、diff 检查通过。发布源码凭据模式扫描无匹配（非完整安全审计）。Zotero 实际 UI 尚未实测。
 - 安装包：`dist/zotagent-0.7.2.xpi`，14110716 字节；SHA-256 `3e0400485ed8fdf16b6fb3b2f6131b54431abd25571ae8d304479be6ad088247`，GitHub 资产 digest 已核对。
 - 本条为推送后本地记录，不为记录自身重复提交推送。
+
+### 自动更新与 main 分支归并
+
+- 完成核对时间：2026-10-29T22:29:57+08:00。
+- 提交：`1f71898`，已推送 main；包含用户更新的 README 和 docs 图片、页面文件。
+- 新增 main/update.json，正式版下载地址及 Zotero 兼容范围，不下载安装包、不计算哈希值。
+- 新增发布工作流；手动验证运行 40891710482 成功。GitHub API 已核对在线清单版本 0.7.2。
+- 全部分支提交已包含在 main，已删除三个 fix 分支的本地与远端引用，目前仅保留 main；版本标签保留。
+- 本条为完成操作后的本地记录，不为记录自身重复推送。

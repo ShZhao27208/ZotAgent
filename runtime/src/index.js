@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createDshWebManager } from "./dsh-web.js";
+import { createAcpClient } from "./acp-client.js";
 import http from "node:http";
 import { spawn, execFile } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -37,6 +39,8 @@ import { ptyShellArgs } from "./shell.js";
 import { createAgentLauncher, agentPlatform, nativePlatform, pathMatchesPlatform, toWSLPath, toWindowsPath } from "./agent-launch.js";
 
 import { createModelCatalog, selectModel } from "./opencode-models.js";
+import { createFigureExtractor } from "./figures/extract.js";
+import { figureFilesNote, parseFigures, saveFigureFiles } from "./figures/files.js";
 
 import { runtimeBuildID } from "./runtime-identity.js";
 const buildID = runtimeBuildID();
@@ -45,7 +49,7 @@ const runtimeVersion = [join(import.meta.dirname, "../package.json"), join(impor
   .map(file => { try { return JSON.parse(readFileSync(file, "utf8")).version; } catch { return null; } })
   .find(Boolean) || "unknown";
 const config = loadConfig();
-const BARE_COMMANDS = { opencode: ["opencode"], codex: ["codex"], "claude-code": ["claude", "claude-code"] };
+const BARE_COMMANDS = { dsh: ["dsh"], opencode: ["opencode"], codex: ["codex"], "claude-code": ["claude", "claude-code"] };
 
 class RequestError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -60,7 +64,9 @@ let adapters = platformAdapters();
 const running = new Map();
 const preparing = new Map();
 const launcher = createAgentLauncher(config);
+const dshWeb = createDshWebManager(launcher, terminateProcess);
 const modelCatalog = createModelCatalog(launcher, { storePath: join(DATA_DIR, "opencode-models.json") });
+const figureExtractor = createFigureExtractor(DATA_DIR);
 const instanceID = randomUUID();
 let stopping = false;
 
@@ -76,6 +82,10 @@ function validateRunRequest(body) {
     config.defaultWindowsCwd,
   );
   if (!isAbsolute(cwd) && !/^[a-z]:[\\/]/i.test(cwd)) throw new RequestError("cwd must be an absolute path");
+  // `image` is the single-image field of protocol 8 clients.
+  const images = Array.isArray(body.images) ? body.images.map(String) : body.image ? [String(body.image)] : [];
+  let figures;
+  try { figures = parseFigures(body.figures, images); } catch (error) { throw new RequestError(error.message); }
   return {
     requestID: String(body.requestID || randomUUID()),
     windowID: String(body.windowID || "unknown-window"),
@@ -90,8 +100,23 @@ function validateRunRequest(body) {
     // System that owns nativeSessionID; an automatic Agent resumes there.
     sessionPlatform: ["windows", "wsl"].includes(body.platform) ? body.platform : null,
     files: Array.isArray(body.files) ? body.files.map(String) : [],
-    image: body.image ? String(body.image) : null,
+    images,
+    figures,
+    figureFolder: body.figureFolder ? String(body.figureFolder) : "",
   };
+}
+
+// Selected figures are written into the Agent's working directory so it can
+// reuse them (for example in slides). Failure never blocks the question.
+function saveRequestFigures(request, location) {
+  if (!request.figures.length) return;
+  const localCwd = location.platform === nativePlatform ? request.cwd
+    : nativePlatform === "wsl" ? toWSLPath(request.cwd) : toWindowsPath(request.cwd, location.distro);
+  let paths = [], failure = null;
+  try { paths = saveFigureFiles(localCwd, request.figureFolder, request.figures); }
+  catch (error) { failure = error.message; }
+  request.prompt += figureFilesNote(paths, failure);
+  return { paths, error: failure };
 }
 
 const PTY_CLAIM_TIMEOUT_MS = Number(process.env.ZOTAGENT_PTY_CLAIM_MS) || 30000;
@@ -182,23 +207,27 @@ async function runAgent(request, response, signal) {
     request.model = selectModel(catalog.models, request.model, catalog.recent, catalog.recentError);
   }
   check();
+  const savedFigures = saveRequestFigures(request, location);
+  if (savedFigures) writeEvent(response, envelope(request, "figures.saved", savedFigures));
   const ownedFiles = new Set();
   const cleanup = () => {
     for (const file of ownedFiles) { try { unlinkSync(file); } catch {} }
     ownedFiles.clear();
   };
-  if (request.image && request.agent !== "claude-code") {
-    const imagePath = saveImageToTemp(request.image);
-    if (!imagePath) throw new Error("Invalid screenshot data");
-    request.files.push(imagePath);
-    ownedFiles.add(imagePath);
+  if (!["claude-code", "dsh"].includes(request.agent)) {
+    for (const image of request.images) {
+      const imagePath = saveImageToTemp(image);
+      if (!imagePath) { cleanup(); throw new Error("Invalid screenshot data"); }
+      request.files.push(imagePath);
+      ownedFiles.add(imagePath);
+    }
   }
   const adapter = createAdapters({ [request.agent]: location.executable }, { [request.agent]: location.platform })[request.agent];
   let invocation;
   try {
     // Claude receives image bytes from this process; other Agents open files themselves.
     const mapPath = location.platform === nativePlatform ? null : location.platform === "wsl" ? toWSLPath : value => toWindowsPath(value);
-    const input = mapPath && request.agent !== "claude-code" ? { ...request, files: request.files.map(mapPath) } : request;
+    const input = mapPath && !["claude-code", "dsh"].includes(request.agent) ? { ...request, files: request.files.map(mapPath) } : request;
     const built = adapter.buildInvocation(input);
     if (location.platform === "wsl" && mapPath && request.agent === "claude-code") built.args = built.args.map(toWSLPath);
     invocation = launcher.invocation(location, built, request.agent);
@@ -256,10 +285,12 @@ async function runAgent(request, response, signal) {
   preparing.delete(request.requestID);
   running.set(request.requestID, { child, request, response });
 
+  let acp;
   const stdout = createInterface({ input: child.stdout });
-  stdout.on("line", (line) => {
+  const handleLine = (line, normalized = false) => {
     if (!line) return;
     const raw = parseAgentLine(line);
+    if (acp && !normalized) { acp.receive(raw); return; }
     if (!raw || raw.type === "process.output") stdoutTail = (stdoutTail + line + "\n").slice(-4000);
     if (raw && raw.type !== "process.output") { agentResponded = true; confirmSubmission(); }
     const sessionID = extractSessionID(raw);
@@ -293,7 +324,10 @@ async function runAgent(request, response, signal) {
       raw,
       nativeSessionID: request.nativeSessionID,
     }));
-  });
+  };
+  if (invocation.protocol === "acp") acp = createAcpClient(child, invocation.acp,
+    raw => handleLine(JSON.stringify(raw), true), () => { inputWritten = true; agentResponded = true; confirmSubmission(); });
+  stdout.on("line", handleLine);
 
   const stderr = createInterface({ input: child.stderr });
   stderr.on("line", (line) => {
@@ -308,7 +342,8 @@ async function runAgent(request, response, signal) {
   });
 
   child.on("close", (code, signal) => {
-    if (code === 0) { agentResponded = true; confirmSubmission(); }
+    acp?.dispose();
+    if (code === 0 && !acp) { agentResponded = true; confirmSubmission(); }
     running.delete(request.requestID);
     cleanup();
     writeEvent(response, envelope(request, "request.completed", {
@@ -326,6 +361,7 @@ async function runAgent(request, response, signal) {
     writeEvent(response, envelope(request, "error", { message: `Agent input failed: ${error.message}` }));
   });
   child.on("spawn", () => {
+    if (acp) { void acp.start(); return; }
     const submitted = (error) => {
       if (!error) { inputWritten = true; confirmSubmission(); }
     };
@@ -339,6 +375,38 @@ async function runAgent(request, response, signal) {
       running.delete(request.requestID);
     }
   });
+}
+
+// Zotero passes the attachment path of its own system; map it to this Runtime's.
+function figurePdfPath(value) {
+  const raw = String(value || "").trim();
+  if (!raw) throw new RequestError("pdfPath is required");
+  const local = pathMatchesPlatform(raw, nativePlatform) ? raw : nativePlatform === "wsl" ? toWSLPath(raw) : toWindowsPath(raw);
+  let stats;
+  try { stats = statSync(local); } catch { throw new RequestError(`找不到 PDF 文件：${raw}`, 404); }
+  if (!stats.isFile()) throw new RequestError(`不是 PDF 文件：${raw}`);
+  return local;
+}
+
+async function extractFigures(body, response) {
+  const pdfPath = figurePdfPath(body.pdfPath);
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Error("图表提取已取消"));
+  response.once("close", cancel);
+  startNDJSON(response);
+  try {
+    const result = await figureExtractor.extract(pdfPath, {
+      signal: controller.signal,
+      onProgress: progress => writeEvent(response, { type: "figures.progress", ...progress }),
+      onFigure: ({ data, mime, ...figure }) => writeEvent(response, { type: "figures.item", figure: { ...figure, image: `data:${mime};base64,${data.toString("base64")}` } }),
+    });
+    writeEvent(response, { type: "figures.completed", ...result });
+  } catch (error) {
+    writeEvent(response, { type: "error", message: error.message });
+  } finally {
+    response.removeListener("close", cancel);
+    if (!response.writableEnded) response.end();
+  }
 }
 
 async function collectVersion(adapter, agent) {
@@ -400,7 +468,7 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "POST" && url.pathname === "/v1/runtime/stop") {
       const body = await readJSON(request);
       if (body.instanceID !== instanceID) { writeJSON(response, 409, { error: "Runtime 实例已改变，请重新检测" }); return; }
-      if (!body.force && (running.size || preparing.size || listPtySessions().some(s => s.alive))) { writeJSON(response, 409, { error: "有新任务正在运行，请重新确认停止" }); return; }
+      if (!body.force && (running.size || preparing.size || dshWeb.size || figureExtractor.size || listPtySessions().some(s => s.alive))) { writeJSON(response, 409, { error: "有新任务正在运行，请重新确认停止" }); return; }
       stopping = true;
       writeJSON(response, 202, { status: "stopping" });
       setImmediate(shutdown); return;
@@ -427,7 +495,7 @@ const server = http.createServer(async (request, response) => {
       }
       writeJSON(response, 200, {
         status: "ok",
-        protocolVersion: 8,
+        protocolVersion: 9,
         runtimeVersion, buildID,
         service: "zotagent", instanceID,
         activeRequests: [...running.values(), ...preparing.values()].map(({ request }) => ({ agent: request.agent, requestID: request.requestID })),
@@ -436,7 +504,7 @@ const server = http.createServer(async (request, response) => {
         wslDistro: process.env.WSL_DISTRO_NAME || null,
         cwdExists,
         pid: process.pid,
-        runningRequests: running.size + preparing.size,
+        runningRequests: running.size + preparing.size + dshWeb.size,
         preparingRequests: preparing.size,
         defaultCwd: config.defaultCwd,
         shell: config.shell,
@@ -472,7 +540,7 @@ const server = http.createServer(async (request, response) => {
       const body = await readJSON(request);
       const next = { ...config, platforms: { ...config.platforms }, executables: { windows: { ...config.executables.windows }, wsl: { ...config.executables.wsl } } };
       if (typeof body.wslDistro === "string" && body.wslDistro.trim()) next.wslDistro = body.wslDistro.trim();
-      for (const name of ["opencode", "codex", "claude-code"]) {
+      for (const name of ["opencode", "codex", "claude-code", "dsh"]) {
         const platform = body.platforms?.[name];
         if (["windows", "wsl", "auto"].includes(platform)) next.platforms[name] = platform;
         // A flat { agent: path } body names paths on the Runtime's own system.
@@ -497,6 +565,10 @@ const server = http.createServer(async (request, response) => {
         platforms: config.platforms,
         shell: config.shell,
       });
+      return;
+    }
+    if (request.method === "POST" && url.pathname === "/v1/figures/extract") {
+      await extractFigures(await readJSON(request), response);
       return;
     }
     if (request.method === "POST" && url.pathname === "/v1/run") {
@@ -559,6 +631,12 @@ const server = http.createServer(async (request, response) => {
       const deleted = deleteSession(agent, sessionID);
       writeJSON(response, deleted ? 200 : 404, { deleted });
       return;
+    }
+    if (request.method === "POST" && url.pathname === "/v1/dsh/open") {
+      const body = await readJSON(request);
+      const location = await launcher.resolve("dsh", { prefer: body.platform });
+      const result = await dshWeb.open(location, agentCwd(String(body.cwd || ""), location));
+      writeJSON(response, 200, result); return;
     }
     if (request.method === "POST" && url.pathname === "/v1/pty/create") {
       const body = await readJSON(request);
@@ -661,6 +739,8 @@ server.listen(config.port, config.host, () => {
 });
 
 function shutdown() {
+  dshWeb.close();
+  figureExtractor.close();
   stopping = true;
   setTimeout(() => { server.closeAllConnections(); process.exit(0); }, 2500).unref();
   for (const { controller } of preparing.values()) controller.abort(new Error("Runtime 正在停止"));

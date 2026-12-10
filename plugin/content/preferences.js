@@ -43,7 +43,8 @@
         lines.push(`  ${system === "windows" ? "Windows" : "WSL"} 安装: ${found || "未找到"}`);
       }
       lines.push(`  结构化输出: ✓ 支持`);
-      lines.push(`  Session 恢复: ✓ 支持 (--resume / --session)`);
+      lines.push(agentName === "dsh" ? "  Session 恢复：ACP session/resume；图片由模型能力决定" : "  Session 恢复: ✓ 支持 (--resume / --session)");
+      if (agentName === "dsh") lines.push("  原生界面：DSH Web（不是嵌入式终端）");
       if (agentName === "claude-code") {
         lines.push(`  原生终端: ✓ 支持交互会话`);
         lines.push(`  Stream JSON: ✓ --output-format stream-json --verbose`);
@@ -169,7 +170,7 @@
 
       element.addEventListener("change", () => {
         const previous = get(name);
-        const environmentChange = ["runtimeHost", "wslDistro", "opencodePlatform", "codexPlatform", "claudePlatform"].includes(name);
+        const environmentChange = ["runtimeHost", "wslDistro", "opencodePlatform", "codexPlatform", "claudePlatform", "dshPlatform"].includes(name);
         if (environmentChange) {
           const busy = Zotero.ZotAgent.runtimeManager._pending || [...Zotero.ZotAgent.controllers.values()].some(controller => [...controller.dialogs.values()].some(dialog => dialog._activeBatch || dialog._ptyID));
           if (busy) {
@@ -181,7 +182,7 @@
         set(name, isCheckbox(element) ? element.checked : element.value);
         if (environmentChange) {
           // Both systems keep their own path, so switching never erases the other one.
-          const changedAgent = { opencodePlatform: "opencode", codexPlatform: "codex", claudePlatform: "claude-code" }[name];
+          const changedAgent = { dshPlatform: "dsh", opencodePlatform: "opencode", codexPlatform: "codex", claudePlatform: "claude-code" }[name];
           for (const controller of Zotero.ZotAgent.controllers.values()) {
             for (const dialog of controller.dialogs.values()) {
               // Native session IDs belong to the selected installation.
@@ -283,6 +284,7 @@
       }
     });
 
+    doc.querySelector("#zotagent-test-dsh")?.addEventListener("command", () => testAgent(doc, "dsh"));
     doc.querySelector("#zotagent-test-opencode")?.addEventListener("command", () => testAgent(doc, "opencode"));
     doc.querySelector("#zotagent-test-codex")?.addEventListener("command", () => testAgent(doc, "codex"));
     doc.querySelector("#zotagent-test-claude")?.addEventListener("command", () => testAgent(doc, "claude-code"));

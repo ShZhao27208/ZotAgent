@@ -101,5 +101,36 @@
     await Zotero.File.putContentsAsync(output, toMarkdown(doc));
     return true;
   }
-  Zotero.ZotAgent.archiveExport = { toMarkdown, exportNote, writeNote };
+  // Find where a caption starts in extracted PDF text. Line breaks and spacing
+  // differ between extractors, so compare the first words with flexible whitespace.
+  function captionOffset(text, caption) {
+    const words = String(caption || "").trim().split(/\s+/).slice(0, 8).filter(Boolean);
+    if (words.length < 2) return -1;
+    const pattern = new RegExp(words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+    const match = pattern.exec(text);
+    return match ? text.lastIndexOf("\n", match.index) + 1 : -1;
+  }
+
+  // Insert Markdown image links before each figure's caption; figures whose
+  // caption is not found go to a closing section, in page order.
+  function insertFigures(text, figures) {
+    const placed = [], unplaced = [];
+    for (const figure of figures) {
+      const offset = captionOffset(text, figure.comment);
+      (offset >= 0 ? placed : unplaced).push({ ...figure, offset });
+    }
+    let output = text;
+    for (const figure of placed.sort((a, b) => b.offset - a.offset)) {
+      output = `${output.slice(0, figure.offset)}${figureMarkdown(figure)}\n\n${output.slice(figure.offset)}`;
+    }
+    if (unplaced.length) output += `\n\n## 图表\n\n${unplaced.map(figure => figureMarkdown(figure) + (figure.comment ? `\n\n${figure.comment}` : "")).join("\n\n")}`;
+    return output;
+  }
+
+  function figureMarkdown(figure) {
+    const alt = `${figure.tag || "图表"}（第 ${figure.pageLabel} 页）`.replace(/[[\]]/g, "");
+    return `![${alt}](${encodeURI(figure.path)})`;
+  }
+
+  Zotero.ZotAgent.archiveExport = { toMarkdown, exportNote, writeNote, insertFigures };
 })();

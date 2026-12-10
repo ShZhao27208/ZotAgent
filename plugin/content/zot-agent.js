@@ -4,6 +4,10 @@
   const PLUGIN_ID = "zotagent@shzhao.local";
   const PREF_ROOT = "extensions.zotagent.";
   const PTY_CREATE_TIMEOUT_MS = 20000;
+  const FIGURE_KINDS = [["all", "全部"], ["figure", "图"], ["table", "表"], ["formula", "公式"]];
+  const FIGURE_DIRECTORY = "zotagent-figures";
+  const FIGURE_THUMB_SIZE = { width: 88, height: 78 };
+  const STYLE_LOAD_TOKEN = Date.now().toString(36);
   const controllers = new Map();
   const pdfTextCache = new Map();
   let dialogSequence = 0;
@@ -74,8 +78,8 @@
   }
 
   const runtimeProcesses = new Set();
-  const AGENT_PREFS = { opencode: "opencode", codex: "codex", "claude-code": "claude" };
-  const BARE_COMMANDS = { opencode: ["opencode"], codex: ["codex"], "claude-code": ["claude", "claude-code"] };
+  const AGENT_PREFS = { dsh: "dsh", opencode: "opencode", codex: "codex", "claude-code": "claude" };
+  const BARE_COMMANDS = { dsh: ["dsh"], opencode: ["opencode"], codex: ["codex"], "claude-code": ["claude", "claude-code"] };
   const isWindowsPath = value => /^(?:[a-z]:[\\/]|\\\\(?!wsl[.$]))/i.test(value);
   function agentPathPref(agent, system) { return AGENT_PREFS[agent] + "Path" + (system === "windows" ? "Windows" : "WSL"); }
   // A bare command name is the old default, not a location; it means "detect".
@@ -181,7 +185,7 @@
           this._health = health;
           if ((health.platform || health.shell?.platform) !== this.desiredPlatform()) return "wrong-environment";
           if (this.desiredPlatform() === "wsl" && health.wslDistro && health.wslDistro !== String(pref("wslDistro", "Ubuntu"))) return "wrong-environment";
-          if (Number(health.protocolVersion || 0) < 8) return "outdated";
+          if (Number(health.protocolVersion || 0) < 9) return "outdated";
           if (Zotero.ZotAgent._runtimeBuildID && health.buildID !== Zotero.ZotAgent._runtimeBuildID) return "outdated";
           const incorrectHomeCase = health.cwdExists === false && cwd.toLowerCase() === health.defaultCwd?.toLowerCase();
           if ((!cwd || incorrectHomeCase || (Zotero.isWin && pref("runtimeHost", "auto") !== "wsl" && cwd.startsWith("/"))) && health.defaultCwd && (/^[a-z]:[\\/]/i.test(health.defaultCwd) || health.defaultCwd.startsWith("/"))) {
@@ -1004,6 +1008,35 @@
       }
     }
 
+    // Streams NDJSON figure events; extraction can take a while on long PDFs,
+    // so there is no overall timeout, only the caller's abort signal.
+    async extractFigures(pdfPath, onEvent, signal) {
+      await RuntimeManager.ensureRunning();
+      const response = await fetch(this.endpoint("/v1/figures/extract"), {
+        method: "POST", headers: this.headers(), body: JSON.stringify({ pdfPath }), signal,
+      });
+      if (!response.ok) throw new Error(`Runtime ${response.status}: ${await response.text()}`);
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let buffer = "", completed = null;
+      const accept = line => {
+        if (!line.trim()) return;
+        const event = JSON.parse(line);
+        if (event.type === "error") throw new Error(event.message);
+        if (event.type === "figures.completed") completed = event;
+        onEvent(event);
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const lines = buffer.split("\n"); buffer = lines.pop() || "";
+        lines.forEach(accept);
+        if (done) break;
+      }
+      accept(buffer);
+      if (!completed) throw new Error("连接结束但未收到完成事件，图表列表可能不完整");
+      return completed;
+    }
+
     async cancel(requestID) {
       const op = this.operations?.get(requestID);
       if (op) { op.cancelled = true; op.controller?.abort(); }
@@ -1049,6 +1082,8 @@
       this.receiveSelections = Boolean(pref("receiveSelections", true));
       this.extraItems = [];
       this.primaryContext = null;
+      this.figures = [];
+      this.selectedFigureIndexes = new Set();
       this.runtime = new RuntimeClient(this);
       this.element = this.build();
       this.controller.layer.appendChild(this.element);
@@ -1151,6 +1186,7 @@
         ["opencode", "OpenCode"],
         ["codex", "Codex"],
         ["claude-code", "Claude Code"],
+        ["dsh", "DeepSeek Harness"],
       ]) {
         const option = createElement(this.doc, "option", "", label);
         option.value = value;
@@ -1165,6 +1201,7 @@
         }
         this.agent = agent.value;
         root.dataset.agent = this.agent;
+        this.modeToggle.textContent = this.agent === "dsh" ? "打开 DSH 原生界面" : "打开原生终端";
         this.renderStatus("已切换 Agent，原会话保持独立");
       });
       const minimize = createElement(this.doc, "button", "zotagent-icon-button", "−");
@@ -1204,13 +1241,18 @@
         this.capturedImage = null;
         this.capturePreview.style.display = "none";
         this.captureTarget = null;
+        this.clearFigureSelection();
       });
       const captureBtn = createElement(this.doc, "button", "zotagent-small-button", "截图");
       captureBtn.title = "框选 PDF 区域截图";
       captureBtn.addEventListener("click", () => this.startAreaCapture());
+      this.figureButton = createElement(this.doc, "button", "zotagent-small-button", "提取图表");
+      this.figureButton.title = "自动识别主文献 PDF 中的图、表和公式，可单选或多选后提问；所选图表会保存到工作目录，Agent 可直接用于制作 PPT";
+      this.figureButton.addEventListener("click", () => this.extractFigures());
+      this.figureStrip = this.buildFigureStrip();
       const selectionHeader = createElement(this.doc, "div", "zotagent-selection-header");
-      selectionHeader.append(this.selectionLabel, captureBtn, clearSelection);
-      this.selectionBox.append(selectionHeader, this.capturePreview, this.selectionInput);
+      selectionHeader.append(this.selectionLabel, captureBtn, this.figureButton, clearSelection);
+      this.selectionBox.append(selectionHeader, this.figureStrip, this.capturePreview, this.selectionInput);
 
       this.refBar = createElement(this.doc, "div", "zotagent-ref-bar");
       this.fullTextCheckbox = createElement(this.doc, "input");
@@ -1292,8 +1334,8 @@
       this.stopButton = createElement(this.doc, "button", "zotagent-secondary-button", "停止");
       this.stopButton.disabled = true;
       this.stopButton.addEventListener("click", () => this.stop());
-      const modeToggle = this.modeToggle = createElement(this.doc, "button", "zotagent-secondary-button", "打开原生终端");
-      modeToggle.title = "打开当前 Agent 的原生交互终端";
+      const modeToggle = this.modeToggle = createElement(this.doc, "button", "zotagent-secondary-button", this.agent === "dsh" ? "打开 DSH 原生界面" : "打开原生终端");
+      modeToggle.title = "打开当前 Agent 的原生交互界面";
       modeToggle.addEventListener("click", () => this.togglePtyMode());
       composer.append(this.promptInput, this.sendButton, this.stopButton, modeToggle);
 
@@ -1341,6 +1383,54 @@
       return root;
     }
 
+    // A horizontal strip of thumbnails above the PDF selection, with category
+    // tabs and scroll buttons so long figure lists stay inside the panel.
+    buildFigureStrip() {
+      const strip = createElement(this.doc, "div", "zotagent-figure-strip");
+      strip.style.display = "none";
+      const toolbar = createElement(this.doc, "div", "zotagent-figure-toolbar");
+      this.figureTabs = new Map();
+      this.figureFilter = "all";
+      for (const [kind, label] of FIGURE_KINDS) {
+        const tab = createElement(this.doc, "button", "zotagent-figure-tab", label);
+        tab.type = "button";
+        tab.dataset.kind = kind;
+        tab.addEventListener("click", () => this.setFigureFilter(kind));
+        this.figureTabs.set(kind, { tab, label });
+        toolbar.appendChild(tab);
+      }
+      this.figureCount = createElement(this.doc, "span", "zotagent-figure-count");
+      const clear = createElement(this.doc, "button", "zotagent-small-button", "清空");
+      clear.title = "取消选择所有图表";
+      clear.addEventListener("click", () => this.clearFigureSelection());
+      const close = createElement(this.doc, "button", "zotagent-icon-button", "×");
+      close.title = "关闭图表列表";
+      close.addEventListener("click", () => this.resetFigures());
+      toolbar.append(this.figureCount, clear, close);
+      const row = createElement(this.doc, "div", "zotagent-figure-row");
+      this.figurePrev = createElement(this.doc, "button", "zotagent-figure-scroll", "‹");
+      this.figureNext = createElement(this.doc, "button", "zotagent-figure-scroll", "›");
+      this.figurePrev.title = "向左滚动"; this.figureNext.title = "向右滚动";
+      this.figureList = createElement(this.doc, "div", "zotagent-figure-list");
+      this.figurePrev.addEventListener("click", () => this.scrollFigures(-1));
+      this.figureNext.addEventListener("click", () => this.scrollFigures(1));
+      // The row layout is also set inline: without it a stale stylesheet stacks
+      // the scroll buttons above full-size images.
+      Object.assign(row.style, { display: "flex", alignItems: "stretch", gap: "4px", minWidth: "0" });
+      Object.assign(this.figureList.style, { display: "flex", flexDirection: "row", flex: "1", gap: "6px", minWidth: "0", height: "112px", overflowX: "auto", overflowY: "hidden" });
+      for (const button of [this.figurePrev, this.figureNext]) Object.assign(button.style, { flex: "none", width: "22px" });
+      this.figureList.addEventListener("scroll", () => this.updateFigureScroll());
+      // A vertical mouse wheel scrolls the strip sideways.
+      this.figureList.addEventListener("wheel", event => {
+        if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        event.preventDefault();
+        this.figureList.scrollLeft += event.deltaY;
+      }, { passive: false });
+      row.append(this.figurePrev, this.figureList, this.figureNext);
+      strip.append(toolbar, row);
+      return strip;
+    }
+
     enableDragging(root, handle) {
       handle.addEventListener("pointerdown", (event) => {
         if (event.target.closest("button,select")) return;
@@ -1374,6 +1464,7 @@
         this.selectionLabel.textContent = "PDF 选区";
         this.selectionSnapshot = null; this.captureTarget = null; this.captureAttachmentID = null;
         this.capturedImage = null; this.capturePreview.style.display = "none";
+        this.resetFigures();
         const attachmentID = item?.getAttachments?.()[0];
         active = item ? { topItem: item, title: item.getField("title"), attachment: attachmentID ? Zotero.Items.get(attachmentID) : null } : null;
       } else active = this.controller.getActiveContext();
@@ -1477,7 +1568,7 @@
       const panel = this._pdfExportPanel = createElement(this.doc, "div", "zotagent-pdf-export");
       panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "选择要导出 PDF 文本的文献");
       const title = createElement(this.doc, "strong", "zotagent-export-heading", "导出 PDF 文本");
-      const hint = createElement(this.doc, "p", "zotagent-export-hint", "选择文献后，点击底部按钮选择保存文件夹。每篇文献单独保存为 Markdown。");
+      const hint = createElement(this.doc, "p", "zotagent-export-hint", "选择文献后，点击底部按钮选择保存文件夹。每篇文献单独保存为 Markdown；已提取过图表的文献会把图表插入对应图注之前，图片保存在同名 _images 文件夹。");
       const list = createElement(this.doc, "div", "zotagent-export-list");
       panel.append(title, hint, list);
       const choices = entries.map(entry => {
@@ -1532,7 +1623,9 @@
           reserved = true;
           const creators = (item.getCreators?.() || []).map(c => c.name || [c.firstName, c.lastName].filter(Boolean).join(" ")).join("; ");
           const metadata = [`作者：${creators}`, `日期：${item.getField("date")}`, `DOI：${item.getField("DOI")}`, `Zotero Key：${item.key || ""}`];
-          await Zotero.File.putContentsAsync(output, `# ${title}\n\n${metadata.join("\n\n")}\n\n## PDF 提取文本\n\n${text}\n`);
+          const figures = await this.writeExportFigures(attachment, output);
+          const body = figures.length ? Zotero.ZotAgent.archiveExport.insertFigures(text, figures) : text;
+          await Zotero.File.putContentsAsync(output, `# ${title}\n\n${metadata.join("\n\n")}\n\n## PDF 提取文本\n\n${body}\n`);
           saved.push(output.path);
         } catch (error) {
           if (reserved && output?.exists()) { try { output.remove(false); } catch {} }
@@ -1540,6 +1633,28 @@
         }
       }
       return { saved, failed };
+    }
+
+    // Figures already extracted for this attachment are written into
+    // "<name>_images/" beside the Markdown file. Export does not run extraction.
+    async writeExportFigures(attachment, output) {
+      const figures = Zotero.ZotAgent.figureCache.get(attachment.key) || [];
+      if (!figures.length) return [];
+      const directoryName = output.leafName.replace(/\.md$/i, "") + "_images";
+      const directory = output.parent.clone(); directory.append(directoryName);
+      if (!directory.exists()) directory.create(Components.interfaces.nsIFile.DIRECTORY_TYPE, 0o755);
+      const written = [];
+      for (const [index, figure] of figures.entries()) {
+        const match = String(figure.image).match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+        if (!match) continue;
+        const base = Zotero.File.getValidFileName(`${String(index + 1).padStart(2, "0")}_${figure.tag || "figure"}_p${figure.pageLabel}`).replace(/\s+/g, "_");
+        const name = `${base}.${match[1] === "jpeg" ? "jpg" : "png"}`;
+        const file = directory.clone(); file.append(name);
+        const binary = this.win.atob(match[2]);
+        await IOUtils.write(file.path, Uint8Array.from(binary, c => c.charCodeAt(0)));
+        written.push({ ...figure, path: `${directoryName}/${name}` });
+      }
+      return written;
     }
 
     renderExtraItems() {
@@ -1998,6 +2113,150 @@
       this.element.appendChild(panel);
     }
 
+    resetFigures() {
+      this._figureController?.abort();
+      this._figureController = null;
+      this.figures = [];
+      this.figureSource = null;
+      this.selectedFigureIndexes = new Set();
+      this.figureList.innerHTML = "";
+      this.figureFilter = "all";
+      this.toggleFigureStrip(false);
+      this.figureButton.textContent = "提取图表";
+    }
+
+    toggleFigureStrip(open) {
+      this.figureStrip.style.display = open ? "" : "none";
+      this.updateFigureCount();
+    }
+
+    selectedFigures() {
+      return (this.figures || []).filter((_, index) => this.selectedFigureIndexes?.has(index));
+    }
+
+    // Tabs show per-kind counts; the summary counts selections across all kinds,
+    // because a filtered-out selection is still sent.
+    updateFigureCount() {
+      const figures = this.figures || [];
+      for (const [kind, { tab, label }] of this.figureTabs) {
+        const count = kind === "all" ? figures.length : figures.filter(figure => figure.kind === kind).length;
+        tab.textContent = `${label} ${count}`;
+        tab.classList.toggle("is-active", kind === this.figureFilter);
+        tab.setAttribute("aria-pressed", String(kind === this.figureFilter));
+        tab.disabled = kind !== "all" && !count;
+      }
+      this.figureCount.textContent = figures.length ? `已选 ${this.selectedFigureIndexes.size}` : "";
+      this.updateFigureScroll();
+    }
+
+    setFigureFilter(kind) {
+      this.figureFilter = kind;
+      for (const thumb of this.figureList.querySelectorAll(".zotagent-figure-thumb")) {
+        thumb.hidden = kind !== "all" && thumb.dataset.kind !== kind;
+      }
+      this.figureList.scrollLeft = 0;
+      this.updateFigureCount();
+    }
+
+    scrollFigures(direction) {
+      const step = Math.max(120, (this.figureList.clientWidth || 0) * 0.8);
+      if (typeof this.figureList.scrollBy === "function") this.figureList.scrollBy({ left: direction * step, behavior: "smooth" });
+      else this.figureList.scrollLeft += direction * step;
+      this.updateFigureScroll();
+    }
+
+    updateFigureScroll() {
+      if (!this.figurePrev) return;
+      const list = this.figureList;
+      const overflow = (list.scrollWidth || 0) > (list.clientWidth || 0) + 1;
+      this.figurePrev.disabled = !overflow || list.scrollLeft <= 0;
+      this.figureNext.disabled = !overflow || list.scrollLeft + list.clientWidth >= list.scrollWidth - 1;
+    }
+
+    async extractFigures() {
+      if (this._figureController) { this.resetFigures(); this.renderStatus("已取消图表提取"); return; }
+      const attachment = this.context ? await preferredPDF(this.context, true) : null;
+      const pdfPath = await attachment?.getFilePathAsync?.();
+      if (!pdfPath) { this.renderStatus("主文献没有可用的本地 PDF 附件", true); return; }
+      this.resetFigures();
+      const controller = this._figureController = this.runtime.makeAbortController();
+      this.figureSource = { attachmentKey: attachment.key, documentKey: this.context.topItem?.key || null };
+      this.toggleFigureStrip(true);
+      this.figureButton.textContent = "停止提取";
+      this.renderStatus("正在识别 PDF 中的图表...");
+      try {
+        const result = await this.runtime.extractFigures(pdfPath, event => {
+          if (controller.signal.aborted) return;
+          if (event.type === "figures.item") this.addFigure(event.figure);
+          if (event.type === "figures.progress") this.renderStatus(`正在识别图表：第 ${event.page}/${event.pageCount} 页，已找到 ${this.figures.length} 个`);
+        }, controller.signal);
+        if (this._figureController !== controller) return;
+        const count = this.figures.length;
+        Zotero.ZotAgent.figureCache.set(attachment.key, this.figures);
+        this.renderStatus(count ? `已找到 ${count} 个图表${result.cached ? "（缓存）" : ""}，可单选或多选后提问` : "未识别到带图注的图表或公式");
+        if (!count) this.toggleFigureStrip(false);
+      } catch (error) {
+        if (this._figureController === controller && !controller.signal.aborted) this.renderStatus("图表提取失败：" + error.message, true);
+      } finally {
+        if (this._figureController === controller) { this._figureController = null; this.figureButton.textContent = "提取图表"; }
+      }
+    }
+
+    addFigure(figure) {
+      const index = this.figures.push(figure) - 1;
+      const thumb = this.renderFigureThumb(figure, index);
+      thumb.hidden = this.figureFilter !== "all" && figure.kind !== this.figureFilter;
+      this.figureList.appendChild(thumb);
+      this.updateFigureCount();
+    }
+
+    // Clicking toggles a figure, so one click asks about a single figure and
+    // further clicks build a multi-figure question.
+    renderFigureThumb(figure, index) {
+      const label = `${figure.tag || "未编号"} · 第 ${figure.pageLabel} 页`;
+      const button = createElement(this.doc, "button", "zotagent-figure-thumb");
+      button.type = "button";
+      button.title = figure.comment ? `${label}\n${figure.comment}` : label;
+      button.dataset.kind = figure.kind;
+      button.dataset.index = String(index);
+      button.setAttribute("aria-pressed", "false");
+      // Inline sizes keep the thumbnail small even if a stale stylesheet is loaded.
+      // Display is left to CSS so the [hidden] filter keeps working.
+      Object.assign(button.style, { flex: "0 0 96px", width: "96px", height: "104px", overflow: "hidden", boxSizing: "border-box" });
+      const image = createElement(this.doc, "img");
+      image.width = FIGURE_THUMB_SIZE.width;
+      image.height = FIGURE_THUMB_SIZE.height;
+      Object.assign(image.style, { display: "block", width: `${FIGURE_THUMB_SIZE.width}px`, height: `${FIGURE_THUMB_SIZE.height}px`, objectFit: "contain" });
+      image.src = figure.image;
+      image.alt = label;
+      button.append(createElement(this.doc, "span", "zotagent-figure-check"), image, createElement(this.doc, "span", "zotagent-figure-label", label));
+      button.addEventListener("click", () => this.toggleFigure(index));
+      return button;
+    }
+
+    toggleFigure(index) {
+      if (!this.figures[index]) return;
+      if (this.selectedFigureIndexes.has(index)) this.selectedFigureIndexes.delete(index);
+      else this.selectedFigureIndexes.add(index);
+      this.syncFigureSelection();
+      const count = this.selectedFigureIndexes.size;
+      this.renderStatus(count ? `已选择 ${count} 个图表，发送时作为图像上下文` : "未选择图表");
+    }
+
+    clearFigureSelection() {
+      this.selectedFigureIndexes.clear();
+      this.syncFigureSelection();
+    }
+
+    syncFigureSelection() {
+      for (const thumb of this.figureList.querySelectorAll(".zotagent-figure-thumb")) {
+        const selected = this.selectedFigureIndexes.has(Number(thumb.dataset.index));
+        thumb.classList.toggle("is-selected", selected);
+        thumb.setAttribute("aria-pressed", String(selected));
+      }
+      this.updateFigureCount();
+    }
+
     addMessage(role, text, metadata = {}) {
       const question = [...this.messages].reverse().find(m => m.role === "user")?.text;
       const documents = (this.context?.items || (this.context ? [this.context] : [])).map(c =>
@@ -2104,7 +2363,8 @@
         primaryDocument, references: this.extraItems.map(item => format.documentSnapshot(item.topItem)), contexts,
         selection: this.selectionInput.value.trim(), selectionLabel: this.selectionLabel.textContent,
         selectionDocument: this.selectionSnapshot?.document || null,
-        image: this.capturedImage || null, separate: this._multiMode === "separate" && contexts.length > 1,
+        image: this.capturedImage || null, figures: this.selectedFigures(),
+        separate: this._multiMode === "separate" && contexts.length > 1,
         nativeSessionID: this.sessions[this.agent] || null, sessionPlatform: this.sessionPlatforms[this.agent] || null, cancelled: false,
         archiveTarget: primaryDocument ? Zotero.ZotAgent.archive.targetFor(primaryDocument) : Promise.resolve(null),
       };
@@ -2149,7 +2409,8 @@
         targetDocument: batch.separate ? format.documentSnapshot(contexts[0]?.topItem) : null,
         selection: batch.separate ? "" : batch.selection, selectionLabel: batch.selectionLabel,
         selectionDocument: batch.selectionDocument,
-        imageSnapshots: !batch.separate && batch.image ? [batch.image] : [],
+        // The screenshot comes first, then figures in list order; the prompt numbers them the same way.
+        imageSnapshots: batch.separate ? [] : [batch.image, ...batch.figures.map(figure => figure.image)].filter(Boolean),
         answer: "", status: "preparing", fullTextAttachments: [], operation: {}, finalized: false,
       };
       batch.request = request;
@@ -2181,7 +2442,8 @@
         const prompt = this.buildRequestPrompt(batch, request, contexts, fullTexts);
         const payload = { windowID: this.id, requestID: request.id, agent: batch.agent,
           nativeSessionID: batch.separate ? null : batch.nativeSessionID, platform: batch.separate ? null : batch.sessionPlatform, cwd: batch.cwd,
-          model: batch.model, prompt, files: [], image: request.imageSnapshots[0] || null };
+          model: batch.model, prompt, files: [], images: request.imageSnapshots,
+          ...(batch.separate ? {} : this.figurePayload(batch)) };
         request.status = "running";
         if (visible()) { this._requestState = "running"; this.renderStatus("Agent 运行中..."); }
         const result = await this.runtime.run(payload, event => {
@@ -2215,6 +2477,7 @@
             this.messagesElement.scrollTop = this.messagesElement.scrollHeight;
           }
           if (event.type === "model.updated" && event.data?.model) { request.model = event.data.model; this.updateModelLabel(event.data.model); }
+          if (event.type === "figures.saved") this.renderStatus(event.data?.error ? `图表未能保存到工作目录：${event.data.error}` : `已将 ${event.data.paths.length} 个图表保存到工作目录 ${FIGURE_DIRECTORY}/`, Boolean(event.data?.error));
           const messages = { "tool.started": "Agent 正在调用工具...", "tool.completed": "工具调用完成", "command.started": "Agent 正在执行命令...", "command.output": "命令输出中...", "file.diff": "文件变更...", "artifact.created": "已创建文件" };
           if (messages[event.type]) this.renderStatus(messages[event.type]);
           if (event.type === "approval.requested") this.renderStatus("结构化请求无法回传审批，请停止后在原生终端另行执行", true);
@@ -2254,10 +2517,34 @@
       const blocks = [];
       if (documents.length) blocks.push("## Zotero 文献上下文\n" + documents.map((d, i) => `[S${i + 1}] ${d.title} | ${d.authors} | ${d.year}${d.doi ? ` | DOI: ${d.doi}` : ""}`).join("\n"));
       for (const entry of fullTexts) blocks.push(`## PDF 全文: ${entry.title}\n${entry.text}`);
-      if (request.imageSnapshots.length) blocks.push("## PDF 截图\n已附加 PDF 区域截图作为图像输入。");
+      if (request.imageSnapshots.length) blocks.push(this.describeImages(batch));
       if (request.selection) blocks.push(`## 用户选择并确认的 PDF 文本 (${request.selectionLabel})${request.selectionDocument ? `\n来源：${request.selectionDocument.title}` : ""}\n${request.selection}`);
       blocks.push("## 用户问题\n" + batch.question);
       return blocks.join("\n\n");
+    }
+
+    // Figure images already travel in `images`; reference them by index. The
+    // folder is named after the paper so separate papers never overwrite each other.
+    figurePayload(batch) {
+      if (!batch.figures.length) return {};
+      const offset = batch.image ? 1 : 0;
+      const title = batch.primaryDocument?.title || "";
+      const key = this.figureSource?.documentKey || batch.primaryDocument?.key || "paper";
+      return {
+        figureFolder: `${key}_${title}`.slice(0, 60),
+        figures: batch.figures.map((figure, index) => ({ imageIndex: index + offset, tag: figure.tag, pageLabel: figure.pageLabel })),
+      };
+    }
+
+    describeImages(batch) {
+      const lines = [];
+      if (batch.image) lines.push(`图像 1：用户框选的 PDF 区域截图`);
+      batch.figures.forEach((figure, index) => {
+        const number = index + 1 + (batch.image ? 1 : 0);
+        lines.push(`图像 ${number}：${figure.tag || "未编号图表"}（第 ${figure.pageLabel} 页）${figure.comment ? `\n图注：${figure.comment}` : ""}`);
+      });
+      const heading = batch.figures.length ? `## PDF 图表（共 ${lines.length} 张图像，按附加顺序编号）` : "## PDF 截图";
+      return `${heading}\n${lines.join("\n")}`;
     }
 
     finalizeRequest(batch, request) {
@@ -2422,7 +2709,7 @@
         const list = createElement(this.doc, "div", "zotagent-history-list");
         for (const entry of entries) {
           const row = createElement(this.doc, "div", "zotagent-history-row");
-          const agentLabel = { opencode: "OpenCode", codex: "Codex", "claude-code": "Claude" }[entry.agent] || entry.agent;
+          const agentLabel = { dsh: "DeepSeek Harness", opencode: "OpenCode", codex: "Codex", "claude-code": "Claude" }[entry.agent] || entry.agent;
           const info = createElement(this.doc, "div", "zotagent-history-info");
           info.innerHTML = `<strong>${escapeHTML(agentLabel)}</strong> <span>${escapeHTML(entry.title || "")}</span>`;
           const time = createElement(this.doc, "div", "zotagent-history-time");
@@ -2546,7 +2833,27 @@
       }
     }
 
+    async openDshInterface() {
+      if (this._dshOpening) return;
+      if (this._requestState !== "idle") { this.renderStatus("请等待当前回答结束或停止后打开 DSH 原生界面", true); return; }
+      this._dshOpening = true; this.modeToggle.disabled = true;
+      try {
+        await RuntimeManager.ensureRunning();
+        const response = await RuntimeManager.request("/v1/dsh/open", { method: "POST", body: JSON.stringify({
+          cwd: this.cwdInput.value, platform: this.sessionPlatforms.dsh || null,
+        }) }, 130000);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "DSH 原生界面启动失败");
+        const url = new this.win.URL(data.url);
+        if (!["http:", "https:"].includes(url.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) throw new Error("DSH 返回了无效的本地界面地址");
+        Zotero.launchURL(url.href);
+        this.renderStatus("已打开 DSH 原生界面；请在其中选择会话。原生界面的新增对话不会自动归档。");
+      } catch (error) { this.renderStatus(error.message, true); }
+      finally { this._dshOpening = false; this.modeToggle.disabled = false; }
+    }
+
     async togglePtyMode() {
+      if (this.agent === "dsh") return this.openDshInterface();
       if (this._ptySwitching) return;
       if (this._requestState !== "idle") { this.renderStatus("请等待当前回答结束，或点击停止后再打开原生终端", true); return; }
       this._ptySwitching = true;
@@ -2763,6 +3070,7 @@
       this.win.removeEventListener("blur", this._rememberManualSize);
       this._archiveUnsubscribe?.();
       this._captureCleanup?.();
+      this._figureController?.abort();
       this._terminalResizeObserver?.disconnect();
       if (this._ptyID) this.closePty();
       this.element.remove();
@@ -2792,16 +3100,19 @@
     }
 
     mount() {
+      // Zotero caches chrome:// stylesheets by URL, so an updated plugin loaded
+      // without a restart would keep the previous CSS. A per-load query avoids it.
+      const styleVersion = `?v=${encodeURIComponent(Zotero.ZotAgent?._version || "dev")}-${STYLE_LOAD_TOKEN}`;
       const style = createElement(this.doc, "link");
       style.id = "zotagent-styles";
       style.rel = "stylesheet";
-      style.href = "chrome://zotagent/content/styles.css";
+      style.href = "chrome://zotagent/content/styles.css" + styleVersion;
       this.doc.documentElement.appendChild(style);
 
       const xtermStyle = createElement(this.doc, "link");
       xtermStyle.id = "zotagent-xterm-styles";
       xtermStyle.rel = "stylesheet";
-      xtermStyle.href = "chrome://zotagent/content/vendor/xterm.css";
+      xtermStyle.href = "chrome://zotagent/content/vendor/xterm.css" + styleVersion;
       this.doc.documentElement.appendChild(xtermStyle);
       this.xtermReady = new Promise((resolve, reject) => {
         if (typeof this.win.Terminal === "function") {
@@ -3172,4 +3483,6 @@
   };
 
   Zotero.ZotAgent = { hooks, controllers, runtimeManager: RuntimeManager, utils: { markdownToNoteHTML } };
+  // Extracted figures by attachment key, shared by every panel and the full-text export.
+  Zotero.ZotAgent.figureCache = new Map();
 })();

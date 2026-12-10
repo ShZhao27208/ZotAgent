@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { deflateRawSync } from "node:zlib";
+import { createHash } from "node:crypto";
 
 const root = path.resolve(import.meta.dirname, "..");
 const buildDir = path.join(root, "build");
@@ -19,26 +20,47 @@ if (process.argv.includes("--clean")) {
 }
 
 await fs.rm(buildDir, { recursive: true, force: true });
-await fs.rm(distDir, { recursive: true, force: true });
+// Preserve previous installers during normal builds; --clean removes them explicitly.
 await fs.mkdir(pluginBuild, { recursive: true });
 await fs.mkdir(distDir, { recursive: true });
 const sourceFilter = source => !path.basename(source).startsWith(".")
   && !/(?:\.log|\.tmp|\.bak|\.sw[op]|~|:Zone\.Identifier)$/i.test(source);
 await fs.cp(pluginSource, pluginBuild, { recursive: true, filter: sourceFilter });
 await fs.copyFile(path.join(root, "LICENSE"), path.join(pluginBuild, "LICENSE"));
+await fs.copyFile(path.join(root, "NOTICE"), path.join(pluginBuild, "NOTICE"));
 // Ship runtime sources and Windows native dependencies, never build-machine paths.
 const runtimeBuild = path.join(buildDir, "runtime");
 await fs.mkdir(runtimeBuild, { recursive: true });
 await fs.copyFile(path.join(root, "LICENSE"), path.join(runtimeBuild, "LICENSE"));
 await fs.cp(path.join(root, "runtime/src"), path.join(runtimeBuild, "src"), { recursive: true, filter: sourceFilter });
 const { version } = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8"));
-await fs.writeFile(path.join(runtimeBuild, "package.json"), JSON.stringify({ type: "module", version, license: "Apache-2.0" }));
+await fs.writeFile(path.join(runtimeBuild, "package.json"), JSON.stringify({ type: "module", version, license: "AGPL-3.0-or-later" }));
 const ptySource = path.join(root, "node_modules/node-pty");
 const ptyTarget = path.join(runtimeBuild, "node_modules/node-pty");
 for (const entry of ["package.json", "LICENSE", "lib", "prebuilds/win32-x64", "prebuilds/win32-arm64"]) {
   await fs.mkdir(path.dirname(path.join(ptyTarget, entry)), { recursive: true });
   await fs.cp(path.join(ptySource, entry), path.join(ptyTarget, entry), { recursive: true });
 }
+// Figure extraction: MuPDF and the ONNX Runtime WASM build (Node entry only),
+// plus the layout model, which is checked before it is shipped.
+const figureModules = {
+  mupdf: ["package.json", "LICENSE", "dist/mupdf.js", "dist/mupdf-wasm.js", "dist/mupdf-wasm.wasm"],
+  "onnxruntime-web": ["package.json", "dist/ort.node.min.mjs", "dist/ort-wasm-simd-threaded.mjs", "dist/ort-wasm-simd-threaded.wasm"],
+  "onnxruntime-common": ["package.json", "dist/esm"],
+};
+for (const [name, entries] of Object.entries(figureModules)) {
+  for (const entry of entries) {
+    const target = path.join(runtimeBuild, "node_modules", name, entry);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.cp(path.join(root, "node_modules", name, entry), target, { recursive: true, filter: source => !source.endsWith(".map") && !source.endsWith(".d.ts") });
+  }
+}
+const { MODEL_FILE, MODEL_SHA256, MODEL_BYTES } = await import("../runtime/src/figures/detect.js");
+const model = await fs.readFile(path.join(root, "runtime/models", MODEL_FILE));
+if (model.byteLength !== MODEL_BYTES || createHash("sha256").update(model).digest("hex") !== MODEL_SHA256) throw new Error(`Layout model ${MODEL_FILE} does not match its recorded SHA-256`);
+await fs.mkdir(path.join(runtimeBuild, "models"), { recursive: true });
+await fs.writeFile(path.join(runtimeBuild, "models", MODEL_FILE), model);
+await fs.copyFile(path.join(root, "NOTICE"), path.join(runtimeBuild, "NOTICE"));
 await fs.writeFile(path.join(pluginBuild, "runtime.zip"), createZip(await collectFiles(runtimeBuild)));
 const vendorDir = path.join(pluginBuild, "content/vendor");
 await fs.mkdir(vendorDir, { recursive: true });

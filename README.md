@@ -5,14 +5,14 @@
 
 **Zotero Agent Workbench**
 
-*Bring Codex, Claude Code and OpenCode into Zotero: ask while you read, compare papers, and keep every discussion as a research note*
+*Bring Codex, Claude Code, OpenCode and DeepSeek Harness into Zotero: ask while you read, compare papers, and keep every discussion as a research note*
 
-[![Version](https://img.shields.io/badge/version-0.7.2-2563eb.svg)](CHANGELOG.md)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.8.0-2563eb.svg)](CHANGELOG.md)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/status-release-15803d.svg)](https://github.com/ShZhao27208/ZotAgent/releases)
 [![Zotero](https://img.shields.io/badge/Zotero-7%2B-b91c1c.svg)](https://www.zotero.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Agents](https://img.shields.io/badge/agents-Codex%20%7C%20Claude%20Code%20%7C%20OpenCode-7c3aed.svg)](#-supported-agents)
+[![Agents](https://img.shields.io/badge/agents-Codex%20%7C%20Claude%20Code%20%7C%20OpenCode%20%7C%20DSH-7c3aed.svg)](#-supported-agents)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20WSL-0ea5e9.svg)](#%EF%B8%8F-configuration)
 [![Archive](https://img.shields.io/badge/archive-native%20Zotero%20notes-0f766e.svg)](#-what-it-does)
 [![Stars](https://img.shields.io/github/stars/ShZhao27208/ZotAgent?style=social)](https://github.com/ShZhao27208/ZotAgent)
@@ -25,7 +25,7 @@
 
 ## English
 
-**ZotAgent** is a Zotero plugin that connects the agent CLIs already installed on your computer (**Codex CLI, Claude Code and OpenCode**) to the Zotero reader. Zotero supplies the library, PDF reader, text extraction and notes; the agent understands, analyzes and carries out the task. Each agent keeps its own login, model configuration and native sessions.
+**ZotAgent** is a Zotero plugin that connects the agent CLIs already installed on your computer (**Codex CLI, Claude Code, OpenCode and DeepSeek Harness**) to the Zotero reader. Zotero supplies the library, PDF reader, text extraction and notes; the agent understands, analyzes and carries out the task. Each agent keeps its own login, model configuration and native sessions.
 
 > Select a sentence, ask a question, and the answer is archived under the paper. Archiving is done by the plugin: no extra model call, no extra tokens.
 
@@ -38,6 +38,7 @@
 | Multi-paper analysis | Import the items selected in your library as references, then synthesize them in one prompt or run the same question on each paper. |
 | PDF text export | Save the extracted text of chosen papers as one Markdown file each, with metadata. No agent call. |
 | Screenshots | Region and long (scrolling) screenshots of figures and formulas, sent to vision-capable models. |
+| Figure extraction | **Extract figures** finds the figures, tables and display formulae in the paper offline (MuPDF + DocLayout-YOLO, ported from zotero-figure). Thumbnails sit in a scrollable row above the PDF selection, grouped into figures, tables and formulae. Click to select one or several; each is sent with its number, page and caption, and saved into the working directory so the agent can reuse it, for example in slides. PDF text export inserts them at their captions. |
 | Floating panels | Several movable, resizable panels on the same paper, each with its own agent and question. |
 | Native terminal | Open the agent's own TUI inside the panel; Codex and Claude Code start in a resume list that includes plugin sessions. |
 | Windows + WSL | Each agent runs on Windows or WSL, side by side. Paths are stored per system and the working directory is converted automatically. |
@@ -46,11 +47,12 @@
 
 ### 🤖 Supported Agents
 
-| Agent | Check it runs | Native terminal opens with |
+| Agent | Check it runs | Native interface opens with |
 |:------|:--------------|:---------------------------|
 | Codex CLI | `codex --version` | `codex resume --all --include-non-interactive` |
 | Claude Code | `claude --version` | `CLAUDE_CODE_ENTRYPOINT=sdk-cli claude --resume` |
 | OpenCode | `opencode --version` | OpenCode's interactive UI; models are picked from a dropdown of real model IDs |
+| DeepSeek Harness | `dsh --version` | Native Web UI (`dsh --profile web`) |
 
 You only need one of them. A passing version check means the program starts; model availability still depends on the CLI's own login and configuration.
 
@@ -133,7 +135,7 @@ ZotAgent/
 │       └── preferences.*       # Settings pane
 ├── runtime/src/
 │   ├── index.js                # Local HTTP / WebSocket Runtime
-│   ├── adapters/               # Codex, Claude Code, OpenCode adapters
+│   ├── adapters/               # Codex, Claude Code, OpenCode, DSH adapters
 │   ├── agent-launch.js         # Windows / WSL launch and path conversion
 │   ├── pty-manager.js          # Native terminals (node-pty)
 │   └── opencode-models.js      # OpenCode model list cache
@@ -152,7 +154,7 @@ Issues and pull requests are welcome. Most useful right now:
 
 ## 中文说明
 
-**ZotAgent** 是面向学术阅读与研究工作的 **Zotero Agent 工作台**。它把电脑上已安装的 **Codex CLI、Claude Code 和 OpenCode** 接入 Zotero：Zotero 提供文献管理、PDF 阅读、文本提取和笔记，Agent 负责理解、分析与执行任务。三个 Agent 沿用各自的登录、模型配置和原生会话。
+**ZotAgent** 是面向学术阅读与研究工作的 **Zotero Agent 工作台**。它把电脑上已安装的 **Codex CLI、Claude Code、OpenCode 和 DeepSeek Harness** 接入 Zotero：Zotero 提供文献管理、PDF 阅读、文本提取和笔记，Agent 负责理解、分析与执行任务。四个 Agent 沿用各自的登录、模型配置和原生会话。
 
 > 划选一句话、提出问题，回答自动归档到这篇文献下。归档由插件完成，不额外调用模型，也不消耗 Agent 的 token。
 
@@ -165,6 +167,7 @@ Issues and pull requests are welcome. Most useful right now:
 | 多文献分析 | 导入文献库中选中的条目作为参考文献，可综合分析，也可对每篇分别执行同一问题；每篇单独控制是否附加全文。 |
 | 导出 PDF 文本 | 选择文献和文件夹，每篇保存为一个含元数据的 Markdown 文件，不调用 Agent。 |
 | 区域与长截图 | 框选图表、公式或滚动收集连续区域，预览确认后发给支持视觉输入的模型。 |
+| 自动提取图表 | 点击“提取图表”，在本地离线识别论文中的图、表和公式（MuPDF + DocLayout-YOLO，移植自 zotero-figure）；结果按图、表、公式分类，以缩略图排在 PDF 选区上方，可左右滚动；点击可单选或多选，所选图表连同编号、页码和图注一起发送，并保存到工作目录供 Agent 制作 PPT。导出 PDF 文本时图表会插入对应位置。结果按 PDF 缓存。 |
 | 浮动多窗口 | 同一文献可开多个对话框，可移动、缩放、最小化，各自选择 Agent 和问题；内容自适应，手动尺寸优先。 |
 | 原生终端 | 在面板内使用 Agent 自己的交互界面；Codex / Claude Code 默认打开包含插件历史的恢复列表。 |
 | Windows + WSL 并行 | 每个 Agent 可分别运行在 Windows 或 WSL，两边路径分开保存，工作目录自动转换。 |
@@ -173,15 +176,16 @@ Issues and pull requests are welcome. Most useful right now:
 
 ### 🤖 支持的 Agent
 
-| Agent | 确认能启动 | 原生终端启动方式 |
+| Agent | 确认能启动 | 原生界面启动方式 |
 |:------|:-----------|:-----------------|
 | Codex CLI | `codex --version` | `codex resume --all --include-non-interactive` |
 | Claude Code | `claude --version` | `CLAUDE_CODE_ENTRYPOINT=sdk-cli claude --resume`，列表内按 **Ctrl+A** 查看所有项目 |
 | OpenCode | `opencode --version` | OpenCode 原生界面；模型从真实模型 ID 下拉菜单选择 |
+| DeepSeek Harness | `dsh --version` | 原生 Web 界面（`dsh --profile web`） |
 
 只需安装其中一个。版本检测通过表示程序能启动，模型是否可用仍取决于 CLI 自身的登录与配置。
 
-**Agent 原生会话与 Zotero 归档笔记是两套记录。** 前者用于 Agent 接续工作，后者用于研究过程留存。共用一篇归档笔记不会让三个 Agent 共享上下文，也不会把笔记内容再次发送给模型。原生终端中的新消息不自动归档。
+**Agent 原生会话与 Zotero 归档笔记是两套记录。** 前者用于 Agent 接续工作，后者用于研究过程留存。共用一篇归档笔记不会让四个 Agent 共享上下文，也不会把笔记内容再次发送给模型。原生终端中的新消息不自动归档。
 
 ### 🚀 安装方法
 
@@ -299,7 +303,7 @@ command -v codex claude opencode
 
 归档使用 **Zotero 原生子笔记**，可直接编辑，随 Zotero 同步设置同步到其他设备。
 
-- 同一主文献下三个 Agent、多个对话框的结构化聊天写入当前选中的同一篇笔记，逐条标注 Agent、状态、提问与完成时间、文献来源、全文提交状态和截图；不归档思考过程，不复制整篇 PDF 文本。
+- 同一主文献下四个 Agent、多个对话框的结构化聊天写入当前选中的同一篇笔记，逐条标注 Agent、状态、提问与完成时间、文献来源、全文提交状态和截图；不归档思考过程，不复制整篇 PDF 文本。
 - 可从下拉列表选择已有子笔记作为保存目标；选择普通子笔记时保留原有正文并追加记录。
 - 排序可按提问时间或回答结束时间；保存失败时显示状态并提供重试。
 
@@ -319,7 +323,7 @@ command -v codex claude opencode
 
 先确认 Node.js 24+ 已安装，重启 Zotero 后在设置页点击“启动 Runtime”；自动发现失败时填写实际 `node.exe` 路径。设置页提供启动、停止、重启按钮，并显示端口与 PID；只会停止通过 Token 和实例 ID 校验的 ZotAgent 服务。
 
-内置 Runtime 按“插件版本＋源码构建指纹”隔离部署，连接检测同时核对协议与指纹。更新后若仍是旧行为，退出 Zotero，停止旧 Runtime，安装新 XPI 后重启。0.7.2 要求 Runtime 协议 8；手动启动的外置 Runtime 也需更新脚本并重启。
+内置 Runtime 按“插件版本＋源码构建指纹”隔离部署，连接检测同时核对协议与指纹。更新后若仍是旧行为，退出 Zotero，停止旧 Runtime，安装新 XPI 后重启。0.8.0 要求 Runtime 协议 9；手动启动的外置 Runtime 也需更新脚本并重启。
 
 </details>
 
@@ -359,7 +363,7 @@ ZotAgent/
 │       └── preferences.*       # 设置页
 ├── runtime/src/
 │   ├── index.js                # 本地 HTTP / WebSocket Runtime
-│   ├── adapters/               # Codex、Claude Code、OpenCode 适配
+│   ├── adapters/               # Codex、Claude Code、OpenCode、DSH 适配
 │   ├── agent-launch.js         # Windows / WSL 启动与路径转换
 │   ├── pty-manager.js          # 原生终端（node-pty）
 │   └── opencode-models.js      # OpenCode 模型列表缓存
@@ -380,9 +384,9 @@ ZotAgent/
 
 ## 📄 License
 
-Licensed under the [Apache License 2.0](LICENSE). Third-party dependencies retain their own licenses.
+Licensed under the [GNU Affero General Public License v3.0 or later](LICENSE), starting with 0.8.0, because figure extraction ports code from [zotero-figure](https://github.com/MuiseDestiny/zotero-figure) and bundles MuPDF and the DocLayout-YOLO model, all AGPL-3.0. Releases up to 0.7.2 remain available under the Apache License 2.0. Third-party components and their licenses are listed in [NOTICE](NOTICE).
 
-本项目采用 [Apache License 2.0](LICENSE) 开源协议。第三方依赖仍适用各自的许可证。
+自 0.8.0 起，本项目采用 [GNU AGPL v3.0 或更高版本](LICENSE)：图表提取移植了 [zotero-figure](https://github.com/MuiseDestiny/zotero-figure) 的代码，并内置 MuPDF 和 DocLayout-YOLO 模型，三者均为 AGPL-3.0。0.7.2 及更早版本仍可按 Apache License 2.0 使用。第三方组件及许可证见 [NOTICE](NOTICE)。
 
 
 ### Automatic plugin updates / 插件自动更新
@@ -392,3 +396,18 @@ ZotAgent checks the [update feed](https://raw.githubusercontent.com/ShZhao27208/
 在 Zotero 中开启插件自动更新后，可通过更新清单检测后续正式版；需要能够访问 GitHub。0.7.2 已配置更新地址，无需重新安装来启用未来更新。同版本不会重复升级，预览版不会推送到正式更新渠道。
 
 发布维护：先创建正式 GitHub Release 并上传 XPI，再由 `Publish Zotero update feed` 工作流更新 `main/update.json`。若创建 Release 时附件尚未上传完，上传完成后手动运行该工作流并填写版本标签；也可运行 `npm run update-manifest -- vX.Y.Z` 后提交清单。生成器确认正式版 XPI 已上传，从版本标签读取兼容信息；不下载安装包、不计算哈希值。
+
+
+### DeepSeek Harness (DSH)
+
+DSH is the fourth Agent. Install the `dsh` CLI and configure its credentials/model in DSH first; leave its Windows/WSL path blank for discovery, or supply the executable path. `~/.dsh` is the data directory, not the executable. ZotAgent uses `dsh --profile acp` for text, images (when the selected route advertises image support), persistent sessions and tool status. Its original UI opens through `dsh --profile web`, rather than an embedded terminal. Native UI activity is not automatically archived.
+
+DSH 作为第四个 Agent，使用 ACP 对接文本、支持的图片、持久会话与工具状态，复用全文、选区、多文献、归档、复制、插入和问答收藏功能。先在 DSH 中配置凭据及模型；Windows/WSL 路径留空自动检测，手动配置应填写 `dsh` 可执行文件，不能填 `.dsh` 数据目录。点击“打开 DSH 原生界面”启动原生 Web 界面，由用户选择会话；不保证跨 profile 会话可以接续，原生界面新增消息不自动归档。Runtime 关闭时会关闭它启动的 DSH Web 服务。
+
+支持图片取决于 DSH 模型与 ACP 配置，握手不支持时明确报错，不静默丢弃截图。结构化调用不自动批准交互权限请求；需要交互时请使用原生界面。验证使用 DSH 0.2.0-rc.2；ACP 为上游预稳定接口，后续版本变化需要复验。
+
+### Desktop installation discovery / 桌面安装发现
+
+When a standalone CLI is unavailable, Windows discovery also checks registered desktop installations and MSIX packages for bundled command-line backends. GUI launchers themselves are not treated as Agent CLIs. WSL can use discovered Windows backends via the existing interoperability path. Unsupported packaging or missing backend executables still requires an explicit CLI installation/path.
+
+桌面版降低门槛的前提是它附带可调用的命令行后端。找不到独立 CLI 时，检测会检查 Windows 安装记录、MSIX 与常见安装目录中的后端；不会把 GUI 主程序当成 CLI。此路径仍需对应产品的登录/权限，桌面登录、云端会话与本地 CLI 不保证共享，桌面应用升级也可能改变内置后端路径。当前不做桌面窗口点击自动化，也不读取桌面应用的凭据数据库。

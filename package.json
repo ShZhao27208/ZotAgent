@@ -1,8 +1,8 @@
 {
   "name": "zotagent",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-or-later",
   "description": "Full-agent bridge for Zotero 9, OpenCode, Codex CLI, and Claude Code",
   "type": "module",
   "scripts": {
@@ -20,7 +20,9 @@
   },
   "dependencies": {
     "@xterm/xterm": "5.5.0",
-    "node-pty": "1.1.0"
+    "mupdf": "1.28.0",
+    "node-pty": "1.1.0",
+    "onnxruntime-web": "1.22.0"
   },
   "devDependencies": {
     "linkedom": "0.18.13"
