@@ -94,7 +94,7 @@ test("no adapter claims approval support", () => {
 
 test('Claude transports screenshot bytes in a structured user message for fresh and resumed sessions', () => {
   for (const nativeSessionID of [null, 'session-1']) {
-    const invocation = adapters['claude-code'].buildInvocation({ ...request, nativeSessionID, image: 'data:image/png;base64,aGVsbG8=' });
+    const invocation = adapters['claude-code'].buildInvocation({ ...request, nativeSessionID, images: ['data:image/png;base64,aGVsbG8='] });
     assert.equal(invocation.args[invocation.args.indexOf('--input-format')+1],'stream-json');
     const input = JSON.parse(invocation.stdin);
     assert.equal(input.type,'user'); assert.equal(input.message.content[0].text,request.prompt);
@@ -103,7 +103,7 @@ test('Claude transports screenshot bytes in a structured user message for fresh 
   }
 });
 test('Claude rejects unsupported image types rather than claiming successful attachment',()=>{
-  assert.throws(()=>adapters['claude-code'].buildInvocation({...request,image:'data:image/svg+xml;base64,aGVsbG8='}),/Unsupported image/);
+  assert.throws(()=>adapters['claude-code'].buildInvocation({...request,images:['data:image/svg+xml;base64,aGVsbG8=']}),/Unsupported image/);
 });
 
 test('OpenCode rejects display labels before spawning, accepts provider/model IDs and leaves empty model resolution to Runtime',()=>{

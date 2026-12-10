@@ -50,11 +50,11 @@ test('legacy single-path settings migrate into per-system fields and survive Run
 });
 test('healthy but wrong host or old protocol is not silently reused',async()=>{
   const f=fixture();f.Zotero.isWin=true;const m=f.api.RuntimeManager;
-  m.request=async()=>({ok:true,json:async()=>({platform:'wsl',protocolVersion:8})});
+  m.request=async()=>({ok:true,json:async()=>({platform:'wsl',protocolVersion:9})});
   assert.equal(await m.probe(),'wrong-environment');
   m.request=async()=>({ok:true,json:async()=>({platform:'windows',protocolVersion:2})});
   assert.equal(await m.probe(),'outdated');
-  m.request=async()=>({ok:true,json:async()=>({platform:'windows',protocolVersion:8})});
+  m.request=async()=>({ok:true,json:async()=>({platform:'windows',protocolVersion:9})});
   assert.equal(await m.probe(),'running');
 });
 test('custom endpoint is preserved when environment does not match',async()=>{

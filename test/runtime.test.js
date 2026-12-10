@@ -74,7 +74,7 @@ test("Runtime Host requires authentication and reports health", async (context) 
   assert.equal(wrongSystem.status, 400);
   assert.equal((await post("/v1/config/agents", "{not json")).status, 400, "malformed JSON is a client error");
   assert.equal(health.runtimeVersion, JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version);
-  assert.equal(health.protocolVersion, 8);
+  assert.equal(health.protocolVersion, 9);
 });
 
 test("PTY manager provides interactive terminal IO", async () => {
